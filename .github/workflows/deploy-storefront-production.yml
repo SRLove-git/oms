@@ -1,91 +1,40 @@
-name: Deploy medical-sg storefront production
-
+name: Deploy Life-SG account and support section
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
   group: medical-sg-production
   cancel-in-progress: false
-
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
-      - name: Checkout storefront
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          path: ops
+          persist-credentials: false
+      - uses: actions/checkout@v4
         with:
           repository: SRLove-git/ikeas
-          ref: master
+          ref: 5e2aa712262dc3012db0bea7fea0e4ae0c25eb95
+          fetch-depth: 0
           path: storefront
-
-      - name: Package source
-        id: source
+          persist-credentials: false
+      - name: Build pinned portal image
+        working-directory: storefront
         run: |
           set -euo pipefail
-          SHA="$(git -C storefront rev-parse HEAD)"
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          tar \
-            --exclude=.git \
-            --exclude='frontend/node_modules' \
-            --exclude='frontend/.next' \
-            --exclude='backend/target' \
-            -C storefront -czf storefront.tgz .
-
+          test "$(git rev-parse HEAD)" = 5e2aa712262dc3012db0bea7fea0e4ae0c25eb95
+          docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --build-arg NEXT_PUBLIC_SITE_SCOPE=portal --build-arg NEXT_PUBLIC_API_BASE=https://life-sg.com --build-arg NEXT_PUBLIC_SITE_URL=https://life-sg.com -f deploy/Dockerfile -t buzud-frontend-portal:5e2aa71 .
       - name: Install SSH client
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
-
-      - name: Upload and deploy
+        run: command -v sshpass || (sudo apt-get update -qq && sudo apt-get install -y -qq sshpass)
+      - name: Stage and release portal
         env:
           SSHPASS: ${{ secrets.OMS_DEPLOY_PASSWORD }}
           DEPLOY_HOST: ${{ secrets.OMS_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.OMS_DEPLOY_USER }}
-          SOURCE_SHA: ${{ steps.source.outputs.sha }}
         run: |
           set -euo pipefail
-          test -n "$SSHPASS"
-          test -n "$DEPLOY_HOST"
-          test -n "$DEPLOY_USER"
-          test -n "$SOURCE_SHA"
-          RELEASE_DIR="/opt/buzud/releases/storefront-$SOURCE_SHA"
-          SSH=(sshpass -e ssh -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20)
-          SCP=(sshpass -e scp -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20)
-          "${SSH[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$RELEASE_DIR'"
-          "${SCP[@]}" storefront.tgz "$DEPLOY_USER@$DEPLOY_HOST:$RELEASE_DIR/storefront.tgz"
-          "${SSH[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "bash -s" <<REMOTE
-          set -euo pipefail
-          RELEASE_DIR='$RELEASE_DIR'
-          tar -xzf "\$RELEASE_DIR/storefront.tgz" -C "\$RELEASE_DIR"
-          for env_file in /opt/buzud/.env /opt/buzud/.env.local; do
-            if [ -f "\$env_file" ]; then
-              cp "\$env_file" "\$RELEASE_DIR/\$(basename "\$env_file")"
-              chmod 600 "\$RELEASE_DIR/\$(basename "\$env_file")"
-            fi
-          done
-          if [ -f /opt/buzud/deploy/.env ]; then
-            cp /opt/buzud/deploy/.env "\$RELEASE_DIR/deploy/.env"
-            chmod 600 "\$RELEASE_DIR/deploy/.env"
-          fi
-          COMPOSE_ENV_ARGS=()
-          for env_file in "\$RELEASE_DIR/.env" "\$RELEASE_DIR/.env.local" "\$RELEASE_DIR/deploy/.env"; do
-            if [ -f "\$env_file" ]; then
-              COMPOSE_ENV_ARGS+=(--env-file "\$env_file")
-            fi
-          done
-          docker compose "\${COMPOSE_ENV_ARGS[@]}" -p buzud -f "\$RELEASE_DIR/deploy/docker-compose.yml" \
-            up -d db
-          PORT=3100 SERVER_PORT=8181 \
-            docker compose "\${COMPOSE_ENV_ARGS[@]}" -p buzud -f "\$RELEASE_DIR/deploy/docker-compose.yml" \
-            up -d --build --force-recreate --no-deps app buzud-server
-          REMOTE
-
-      - name: Verify public HTTPS
-        run: |
-          set -euo pipefail
-          curl --fail --silent --show-error --retry 12 --retry-delay 5 \
-            https://medical-sg.com/ >/dev/null
-          curl --fail --silent --show-error --retry 12 --retry-delay 5 \
-            https://medical-sg.com/api/v1/health >/dev/null
+          bash ops/.github/portal-release/stage.sh 5e2aa712262dc3012db0bea7fea0e4ae0c25eb95
