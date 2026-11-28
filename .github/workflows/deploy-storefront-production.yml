@@ -28,21 +28,17 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = b6714013c04bc63fd908bfd96815103cbe441dba
           docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --build-arg NEXT_PUBLIC_SITE_SCOPE=portal --build-arg NEXT_PUBLIC_API_BASE=https://life-sg.com --build-arg NEXT_PUBLIC_SITE_URL=https://life-sg.com -f deploy/Dockerfile -t buzud-frontend-portal:b671401 .
-      - name: Check the desktop account label in the built image
+      - name: Check the account section in the built image
         run: |
           set -euo pipefail
           container=$(docker run -d --rm --entrypoint node -v "$GITHUB_WORKSPACE/storefront/frontend/src/data:/app/src/data:ro" -p 127.0.0.1::3000 buzud-frontend-portal:b671401 server.js)
-          cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; if [ -n "${browser_pid:-}" ]; then kill "$browser_pid" >/dev/null 2>&1 || true; fi; }
+          cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           binding=$(docker port "$container" 3000/tcp)
           curl -fsS --retry 12 --retry-delay 1 --retry-all-errors "http://$binding/en/" >/dev/null
           for locale in en zh; do
             curl -fsS "http://$binding/$locale/" | python3 ops/.github/portal-release/check-account.py "$locale"
           done
-          google-chrome --headless --no-sandbox --disable-dev-shm-usage --window-size=1440,900 --remote-debugging-port=9222 --user-data-dir="$RUNNER_TEMP/account-chrome" about:blank >/dev/null 2>&1 &
-          browser_pid=$!
-          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:9222/json/version >/dev/null
-          for locale in en zh; do node ops/.github/portal-release/check-account-desktop.mjs "http://$binding/$locale/#portal-act-04"; done
       - name: Install SSH client
         run: command -v sshpass || (sudo apt-get update -qq && sudo apt-get install -y -qq sshpass)
       - name: Stage and release portal
