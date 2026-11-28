@@ -13,6 +13,7 @@ class FirstScreen(HTMLParser):
         self.opening=False
         self.cue=False
         self.stores=False
+        self.stores_pending=False
         self.headings=[]
         self.primary=[]
         self.images=set()
@@ -27,6 +28,7 @@ class FirstScreen(HTMLParser):
         if "data-portal-stores" in a:
             markers.add("stores")
             self.stores=True
+            self.stores_pending="data-stores-pending" in a
         if a.get("id")=="portal-store-links": markers.add("links")
         if a.get("aria-hidden")=="true": markers.add("hidden")
         self.cue |= tag=="button" and "data-store-cue" in a
@@ -62,7 +64,7 @@ p.feed(html)
 def normalize(value): return re.sub(r"\s+", " ", value).strip()
 assert len(p.headings)==1 and normalize("".join(p.headings[0]))==slogan, "Expected exactly one approved hero heading"
 assert normalize("".join(p.primary))==slogan, "Unexpected introductory content besides the slogan"
-assert p.opening and p.cue and p.stores, "Expected opening and first-scroll controls"
+assert p.opening and p.cue and p.stores and p.stores_pending, "Expected opening and initially folded first-scroll controls"
 assert {"https://medical-sg.com","https://home-sg.com"}<=p.links, "Missing store destination links"
 assert photo in p.images, "Missing original planet artwork in the first chapter"
 print("Verified planet, sole slogan, opening and both first-scroll destinations in",sys.argv[1],flush=True)

@@ -8,7 +8,7 @@ cd "$release"
 exec 9>/opt/buzud/releases/.app-portal-deploy.lock
 flock -w 30 9
 active=buzud-frontend-portal
-expected_revision=f61a0d7506ce04c47f81b1e47c1a582f1f327f70
+expected_revision=02e9e0d782043ba5171a37f33a0c5b3e61b9b9e3
 old_image=$(docker inspect -f '{{.Image}}' "$active")
 test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$old_image")" = "$expected_revision"
 test "$(docker inspect -f '{{.State.Health.Status}}' "$active")" = healthy
@@ -37,7 +37,7 @@ for file in .env .env.local deploy/.env; do
     env_args+=(--env-file "$release/$file")
   fi
 done
-backup="buzud-frontend-portal:rollback-f61a0d7-${release##*-}"
+backup="buzud-frontend-portal:rollback-02e9e0d-${release##*-}"
 printf '{"services":{"app-portal":{"image":"%s","command":["node","server.js"]}}}\n' "$image" > deploy/portal-image.json
 printf '{"services":{"app-portal":{"image":"%s","command":["node","server.js"]}}}\n' "$backup" > deploy/portal-rollback.json
 compose=(docker compose "${env_args[@]}" -p buzud -f "$release/deploy/portal-production.yml")
