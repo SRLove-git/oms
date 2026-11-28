@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 sha=$1
-base=02e9e0d782043ba5171a37f33a0c5b3e61b9b9e3
+base=7562fe22d07363a96dc9d8429a811fafc9aa6ffd
 test "$(git -C storefront rev-parse HEAD)" = "$sha"
 git -C storefront merge-base --is-ancestor "$base" "$sha"
 short=${sha:0:7}
