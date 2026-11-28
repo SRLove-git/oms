@@ -36,6 +36,9 @@ jobs:
           trap cleanup EXIT
           binding=$(docker port "$container" 3000/tcp)
           curl -fsS --retry 12 --retry-delay 1 --retry-all-errors "http://$binding/en/" >/dev/null
+          for locale in en zh; do
+            curl -fsS "http://$binding/$locale/" | python3 ops/.github/portal-release/check-account.py "$locale"
+          done
           google-chrome --headless --no-sandbox --disable-dev-shm-usage --window-size=1440,900 --remote-debugging-port=9222 --user-data-dir="$RUNNER_TEMP/account-chrome" about:blank >/dev/null 2>&1 &
           browser_pid=$!
           curl -fsS --retry 10 --retry-delay 1 --retry-all-errors http://127.0.0.1:9222/json/version >/dev/null
