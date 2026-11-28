@@ -1,4 +1,4 @@
-name: Deploy Life-SG opening animation
+name: Deploy Life-SG reference opening
 on:
   workflow_dispatch:
 permissions:
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SRLove-git/ikeas
-          ref: f61a0d7506ce04c47f81b1e47c1a582f1f327f70
+          ref: 02e9e0d782043ba5171a37f33a0c5b3e61b9b9e3
           fetch-depth: 0
           path: storefront
           persist-credentials: false
@@ -26,12 +26,12 @@ jobs:
         working-directory: storefront
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = f61a0d7506ce04c47f81b1e47c1a582f1f327f70
-          docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --build-arg NEXT_PUBLIC_SITE_SCOPE=portal --build-arg NEXT_PUBLIC_API_BASE=https://life-sg.com --build-arg NEXT_PUBLIC_SITE_URL=https://life-sg.com -f deploy/Dockerfile -t buzud-frontend-portal:f61a0d7 .
+          test "$(git rev-parse HEAD)" = 02e9e0d782043ba5171a37f33a0c5b3e61b9b9e3
+          docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --build-arg NEXT_PUBLIC_SITE_SCOPE=portal --build-arg NEXT_PUBLIC_API_BASE=https://life-sg.com --build-arg NEXT_PUBLIC_SITE_URL=https://life-sg.com -f deploy/Dockerfile -t buzud-frontend-portal:02e9e0d .
       - name: Check the opening and account section in the built image
         run: |
           set -euo pipefail
-          container=$(docker run -d --rm --entrypoint node -v "$GITHUB_WORKSPACE/storefront/frontend/src/data:/app/src/data:ro" -p 127.0.0.1::3000 buzud-frontend-portal:f61a0d7 server.js)
+          container=$(docker run -d --rm --entrypoint node -v "$GITHUB_WORKSPACE/storefront/frontend/src/data:/app/src/data:ro" -p 127.0.0.1::3000 buzud-frontend-portal:02e9e0d server.js)
           cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           binding=$(docker port "$container" 3000/tcp)
@@ -48,4 +48,4 @@ jobs:
           DEPLOY_USER: ${{ secrets.OMS_DEPLOY_USER }}
         run: |
           set -euo pipefail
-          bash ops/.github/portal-release/stage.sh f61a0d7506ce04c47f81b1e47c1a582f1f327f70
+          bash ops/.github/portal-release/stage.sh 02e9e0d782043ba5171a37f33a0c5b3e61b9b9e3
