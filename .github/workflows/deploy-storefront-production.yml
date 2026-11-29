@@ -1,13 +1,43 @@
 name: Deploy Life-SG mobile opening optimization
 on:
   workflow_dispatch:
+    inputs:
+      action:
+        description: Deploy or inspect production disk usage
+        type: choice
+        options: [deploy, inspect]
+        default: deploy
 permissions:
   contents: read
 concurrency:
   group: medical-sg-production
   cancel-in-progress: false
 jobs:
+  inspect:
+    if: inputs.action == 'inspect'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install SSH client
+        run: command -v sshpass || (sudo apt-get update -qq && sudo apt-get install -y -qq sshpass)
+      - name: Inspect production disk
+        env:
+          SSHPASS: ${{ secrets.OMS_DEPLOY_PASSWORD }}
+          DEPLOY_HOST: ${{ secrets.OMS_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.OMS_DEPLOY_USER }}
+        run: |
+          sshpass -e ssh -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          df -h / /opt/buzud
+          docker system df
+          docker ps --format 'running: {{.Names}} {{.Image}}'
+          docker inspect -f 'portal compose: {{index .Config.Labels "com.docker.compose.project.config_files"}}' buzud-frontend-portal
+          docker images --format 'image: {{.Repository}}:{{.Tag}} {{.Size}} {{.ID}}' | grep -E 'buzud-frontend-portal|REPOSITORY' || true
+          find /opt/buzud/releases -maxdepth 1 -type d -name 'storefront-*' -print0 | xargs -0 -r du -sh | sort -h | tail -n 25
+          du -sh /var/lib/containerd/io.containerd.content.v1.content/ingest 2>/dev/null || true
+          REMOTE
   deploy:
+    if: inputs.action != 'inspect'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
