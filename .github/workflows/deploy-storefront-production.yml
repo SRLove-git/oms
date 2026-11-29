@@ -5,7 +5,7 @@ on:
       action:
         description: Deploy or inspect production disk usage
         type: choice
-        options: [deploy, inspect]
+        options: [deploy, inspect, cleanup]
         default: deploy
 permissions:
   contents: read
@@ -36,8 +36,42 @@ jobs:
           find /opt/buzud/releases -maxdepth 1 -type d -name 'storefront-*' -print0 | xargs -0 -r du -sh | sort -h | tail -n 25
           du -sh /var/lib/containerd/io.containerd.content.v1.content/ingest 2>/dev/null || true
           REMOTE
+  cleanup:
+    if: inputs.action == 'cleanup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install SSH client
+        run: command -v sshpass || (sudo apt-get update -qq && sudo apt-get install -y -qq sshpass)
+      - name: Remove obsolete portal image tags
+        env:
+          SSHPASS: ${{ secrets.OMS_DEPLOY_PASSWORD }}
+          DEPLOY_HOST: ${{ secrets.OMS_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.OMS_DEPLOY_USER }}
+        run: |
+          sshpass -e ssh -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          active=$(docker inspect -f '{{.Image}}' buzud-frontend-portal)
+          test "$active" = "$(docker image inspect -f '{{.Id}}' buzud-frontend-portal:c64d082)"
+          test "$(docker inspect -f '{{.State.Health.Status}}' buzud-frontend-portal)" = healthy
+          docker image inspect buzud-frontend-portal:7562fe2 >/dev/null
+          before=$(df --output=avail -B1 / | tail -1)
+          while IFS= read -r tag; do
+            case "$tag" in
+              buzud-frontend-portal:latest|buzud-frontend-portal:c64d082|buzud-frontend-portal:7562fe2|buzud-frontend-portal:rollback-7562fe2-46160066497) continue ;;
+            esac
+            if docker image rm "$tag" >/dev/null 2>&1; then
+              echo "Removed obsolete portal tag: $tag"
+            else
+              echo "Kept referenced portal tag: $tag"
+            fi
+          done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '^buzud-frontend-portal:' | sort -u)
+          after=$(df --output=avail -B1 / | tail -1)
+          echo "Freed bytes: $((after-before))"
+          df -h /
+          REMOTE
   deploy:
-    if: inputs.action != 'inspect'
+    if: inputs.action == 'deploy'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
