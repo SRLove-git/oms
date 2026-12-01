@@ -5,7 +5,7 @@ on:
       action:
         description: Deploy referral purchases or inspect production
         type: choice
-        options: [deploy, inspect]
+        options: [deploy, inspect, activate]
         default: deploy
 permissions:
   contents: read
@@ -122,6 +122,32 @@ jobs:
             sshpass -e ssh -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ConnectTimeout=20 -o ServerAliveInterval=20 "$DEPLOY_USER@$DEPLOY_HOST" 'docker load'
           sshpass -e ssh -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" 'df -h /'
       - name: Cut over four services with rollback
+        env:
+          SSHPASS: ${{ secrets.OMS_DEPLOY_PASSWORD }}
+          DEPLOY_HOST: ${{ secrets.OMS_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.OMS_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ConnectTimeout=20 -o ServerAliveInterval=20 "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- 5add01d751967b0982b9c1dbede3758c34dbced4 $GITHUB_RUN_ID" < ops/.github/referral-release/cutover.sh
+      - name: Verify public HTTPS
+        run: |
+          set -euo pipefail
+          for domain in medical-sg.com home-sg.com life-sg.com; do
+            curl -fsS --retry 8 --retry-delay 3 --retry-all-errors "https://$domain/zh/referral/" >/dev/null
+          done
+          curl -fsS --retry 8 --retry-delay 3 --retry-all-errors https://medical-sg.com/api/v1/health >/dev/null
+  activate:
+    if: inputs.action == 'activate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ops
+          persist-credentials: false
+      - name: Install SSH client
+        run: command -v sshpass || (sudo apt-get update -qq && sudo apt-get install -y -qq sshpass)
+      - name: Cut over four preloaded images with rollback
         env:
           SSHPASS: ${{ secrets.OMS_DEPLOY_PASSWORD }}
           DEPLOY_HOST: ${{ secrets.OMS_DEPLOY_HOST }}

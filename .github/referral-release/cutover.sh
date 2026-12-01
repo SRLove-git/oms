@@ -73,7 +73,7 @@ compose_for() {
 # The only override is the pinned image for the selected service.
 for i in 0 1 2 3; do
   compose_for "$i" "$release/new-$i.json" config --format json |
-    python3 -c 'import json,sys; d=json.load(sys.stdin); assert sys.argv[1] in d["services"]; assert d["services"][sys.argv[1]]["image"] == sys.argv[2]' +      "${services[$i]}" "${images[$i]}:$short"
+    python3 -c 'import json,sys; d=json.load(sys.stdin); assert sys.argv[1] in d["services"]; assert d["services"][sys.argv[1]]["image"] == sys.argv[2]' "${services[$i]}" "${images[$i]}:$short"
   docker image tag "${old_images[$i]}" "${images[$i]}:rollback-referral-$run"
 done
 
