@@ -37,6 +37,23 @@ jobs:
             docker inspect -f '{{range .Mounts}}mount: {{.Source}} -> {{.Destination}} rw={{.RW}}{{println}}{{end}}' "$name"
             docker port "$name" || true
           done
+          release=/opt/buzud/releases/referral-5add01d-46596210596
+          if [ -d "$release" ]; then
+            for i in 0 1 2 3; do
+              case $i in
+                0) name=buzud-server ;;
+                1) name=buzud-frontend-medical ;;
+                2) name=buzud-frontend-home ;;
+                3) name=buzud-frontend-portal ;;
+              esac
+              files=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$name")
+              IFS=, read -r -a split <<< "$files"
+              args=()
+              for file in "${split[@]}"; do args+=(-f "$file"); done
+              docker compose -p buzud "${args[@]}" -f "$release/new-$i.json" config --format json |
+                python3 -c 'import json,sys; d=json.load(sys.stdin); print("compose",sys.argv[1],[(k,v.get("image")) for k,v in d["services"].items() if k in ("buzud-server","app","app-home","app-portal")])' "$i"
+            done
+          fi
           docker images --format 'image: {{.Repository}}:{{.Tag}} {{.Size}} {{.ID}}' | grep -E 'buzud-frontend-portal|REPOSITORY' || true
           find /opt/buzud/releases -maxdepth 1 -type d -name 'storefront-*' -print0 | xargs -0 -r du -sh | sort -h | tail -n 25
           du -sh /var/lib/containerd/io.containerd.content.v1.content/ingest 2>/dev/null || true
