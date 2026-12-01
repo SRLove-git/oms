@@ -32,6 +32,11 @@ jobs:
           docker system df
           docker ps --format 'running: {{.Names}} {{.Image}}'
           docker inspect -f 'portal compose: {{index .Config.Labels "com.docker.compose.project.config_files"}}' buzud-frontend-portal
+          for name in buzud-frontend-medical buzud-frontend-home buzud-frontend-portal buzud-server; do
+            docker inspect -f 'service: {{.Name}} project={{index .Config.Labels "com.docker.compose.project"}} compose={{index .Config.Labels "com.docker.compose.project.config_files"}} name={{index .Config.Labels "com.docker.compose.service"}} image={{.Image}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$name"
+            docker inspect -f '{{range .Mounts}}mount: {{.Source}} -> {{.Destination}} rw={{.RW}}{{println}}{{end}}' "$name"
+            docker port "$name" || true
+          done
           docker images --format 'image: {{.Repository}}:{{.Tag}} {{.Size}} {{.ID}}' | grep -E 'buzud-frontend-portal|REPOSITORY' || true
           find /opt/buzud/releases -maxdepth 1 -type d -name 'storefront-*' -print0 | xargs -0 -r du -sh | sort -h | tail -n 25
           du -sh /var/lib/containerd/io.containerd.content.v1.content/ingest 2>/dev/null || true
