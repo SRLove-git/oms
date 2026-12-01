@@ -1,11 +1,11 @@
-name: Deploy Life-SG mobile opening optimization
+name: Deploy referral purchases to three storefronts
 on:
   workflow_dispatch:
     inputs:
       action:
-        description: Deploy or inspect production disk usage
+        description: Deploy referral purchases or inspect production
         type: choice
-        options: [deploy, inspect, cleanup]
+        options: [deploy, inspect]
         default: deploy
 permissions:
   contents: read
@@ -41,44 +41,10 @@ jobs:
           find /opt/buzud/releases -maxdepth 1 -type d -name 'storefront-*' -print0 | xargs -0 -r du -sh | sort -h | tail -n 25
           du -sh /var/lib/containerd/io.containerd.content.v1.content/ingest 2>/dev/null || true
           REMOTE
-  cleanup:
-    if: inputs.action == 'cleanup'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Install SSH client
-        run: command -v sshpass || (sudo apt-get update -qq && sudo apt-get install -y -qq sshpass)
-      - name: Remove obsolete portal image tags
-        env:
-          SSHPASS: ${{ secrets.OMS_DEPLOY_PASSWORD }}
-          DEPLOY_HOST: ${{ secrets.OMS_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.OMS_DEPLOY_USER }}
-        run: |
-          sshpass -e ssh -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'REMOTE'
-          set -euo pipefail
-          active=$(docker inspect -f '{{.Image}}' buzud-frontend-portal)
-          test "$active" = "$(docker image inspect -f '{{.Id}}' buzud-frontend-portal:c64d082)"
-          test "$(docker inspect -f '{{.State.Health.Status}}' buzud-frontend-portal)" = healthy
-          docker image inspect buzud-frontend-portal:7562fe2 >/dev/null
-          before=$(df --output=avail -B1 / | tail -1)
-          while IFS= read -r tag; do
-            case "$tag" in
-              buzud-frontend-portal:latest|buzud-frontend-portal:c64d082|buzud-frontend-portal:7562fe2|buzud-frontend-portal:rollback-7562fe2-46160066497) continue ;;
-            esac
-            if docker image rm "$tag" >/dev/null 2>&1; then
-              echo "Removed obsolete portal tag: $tag"
-            else
-              echo "Kept referenced portal tag: $tag"
-            fi
-          done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep '^buzud-frontend-portal:' | sort -u)
-          after=$(df --output=avail -B1 / | tail -1)
-          echo "Freed bytes: $((after-before))"
-          df -h /
-          REMOTE
   deploy:
     if: inputs.action == 'deploy'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,34 +53,69 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SRLove-git/ikeas
-          ref: 0ed644e620faaea3126bf5fef0079b2f3adc4254
-          fetch-depth: 0
+          ref: 5add01d751967b0982b9c1dbede3758c34dbced4
           path: storefront
           persist-credentials: false
-      - name: Build pinned portal image
+      - name: Build four pinned images
         working-directory: storefront
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = 0ed644e620faaea3126bf5fef0079b2f3adc4254
-          docker build --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --build-arg NEXT_PUBLIC_SITE_SCOPE=portal --build-arg NEXT_PUBLIC_API_BASE=https://life-sg.com --build-arg NEXT_PUBLIC_SITE_URL=https://life-sg.com -f deploy/Dockerfile -t buzud-frontend-portal:0ed644e .
-      - name: Check the opening and account section in the built image
+          sha=5add01d751967b0982b9c1dbede3758c34dbced4
+          test "$(git rev-parse HEAD)" = "$sha"
+          for spec in medical:medical-sg.com home:home-sg.com portal:life-sg.com; do
+            scope="${spec%%:*}"
+            domain="${spec#*:}"
+            docker build --label "org.opencontainers.image.revision=$sha" --build-arg "NEXT_PUBLIC_SITE_SCOPE=$scope" --build-arg "NEXT_PUBLIC_API_BASE=https://$domain" --build-arg "NEXT_PUBLIC_SITE_URL=https://$domain" -f deploy/Dockerfile -t "buzud-frontend-$scope:5add01d" .
+          done
+          docker build --label "org.opencontainers.image.revision=$sha" -f backend/Dockerfile -t buzud-server:5add01d .
+      - name: Smoke test three storefront images
         run: |
           set -euo pipefail
-          container=$(docker run -d --rm --entrypoint node -v "$GITHUB_WORKSPACE/storefront/frontend/src/data:/app/src/data:ro" -p 127.0.0.1::3000 buzud-frontend-portal:0ed644e server.js)
-          cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
-          trap cleanup EXIT
-          binding=$(docker port "$container" 3000/tcp)
-          curl -fsS --retry 12 --retry-delay 1 --retry-all-errors "http://$binding/en/" >/dev/null
-          for locale in en zh; do
-            curl -fsS "http://$binding/$locale/" | python3 ops/.github/portal-release/check-account.py "$locale"
+          for scope in medical home portal; do
+            container=$(docker run -d --rm --entrypoint node -v "$GITHUB_WORKSPACE/storefront/frontend/src/data:/app/src/data:ro" -p 127.0.0.1::3000 "buzud-frontend-$scope:5add01d" server.js)
+            binding=$(docker port "$container" 3000/tcp)
+            curl -fsS --retry 12 --retry-delay 2 --retry-all-errors "http://$binding/zh/" >/dev/null
+            curl -fsS --retry 12 --retry-delay 2 --retry-all-errors "http://$binding/zh/referral/" >/dev/null
+            docker rm -f "$container" >/dev/null
           done
       - name: Install SSH client
         run: command -v sshpass || (sudo apt-get update -qq && sudo apt-get install -y -qq sshpass)
-      - name: Stage and release portal
+      - name: Reclaim old build cache and check disk
         env:
           SSHPASS: ${{ secrets.OMS_DEPLOY_PASSWORD }}
           DEPLOY_HOST: ${{ secrets.OMS_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.OMS_DEPLOY_USER }}
         run: |
           set -euo pipefail
-          bash ops/.github/portal-release/stage.sh 0ed644e620faaea3126bf5fef0079b2f3adc4254
+          sshpass -e ssh -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          docker builder prune -f --filter 'until=168h'
+          df -h /
+          test "$(df --output=avail -B1 / | tail -1)" -gt 5368709120
+          REMOTE
+      - name: Stream verified images to production
+        env:
+          SSHPASS: ${{ secrets.OMS_DEPLOY_PASSWORD }}
+          DEPLOY_HOST: ${{ secrets.OMS_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.OMS_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          docker save buzud-server:5add01d buzud-frontend-medical:5add01d buzud-frontend-home:5add01d buzud-frontend-portal:5add01d |
+            gzip -1 |
+            sshpass -e ssh -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ConnectTimeout=20 -o ServerAliveInterval=20 "$DEPLOY_USER@$DEPLOY_HOST" 'docker load'
+          sshpass -e ssh -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ConnectTimeout=20 "$DEPLOY_USER@$DEPLOY_HOST" 'df -h /'
+      - name: Cut over four services with rollback
+        env:
+          SSHPASS: ${{ secrets.OMS_DEPLOY_PASSWORD }}
+          DEPLOY_HOST: ${{ secrets.OMS_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.OMS_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          sshpass -e ssh -o StrictHostKeyChecking=accept-new -o LogLevel=ERROR -o ConnectTimeout=20 -o ServerAliveInterval=20 "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- 5add01d751967b0982b9c1dbede3758c34dbced4 $GITHUB_RUN_ID" < ops/.github/referral-release/cutover.sh
+      - name: Verify public HTTPS
+        run: |
+          set -euo pipefail
+          for domain in medical-sg.com home-sg.com life-sg.com; do
+            curl -fsS --retry 8 --retry-delay 3 --retry-all-errors "https://$domain/zh/referral/" >/dev/null
+          done
+          curl -fsS --retry 8 --retry-delay 3 --retry-all-errors https://medical-sg.com/api/v1/health >/dev/null
